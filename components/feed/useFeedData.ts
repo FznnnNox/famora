@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { StoryItem } from "@/components/StoryViewer";
-import { FeedPost } from "@/components/PostDetailModal";
+import { FeedPost } from "@/components/post-detail/types";
 import { createClient } from "@/lib/supabase/client";
 import { DbStory, StoryGroup } from "./types";
 import { formatTimeAgo } from "./utils";

@@ -3,11 +3,17 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
-import Link from "next/link";
-import { Eye, EyeOff } from "lucide-react";
+import {
+  AlertCircle,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  Loader2,
+  Lock,
+} from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
-import LoginHeroImg from "@/public/assets/login-hero.png";
+import Logo from "@/app/icon.png";
 
 export default function LoginView() {
   const router = useRouter();
@@ -28,105 +34,76 @@ export default function LoginView() {
     setLoading(true);
     setErrorMsg("");
 
-    const { error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
 
-    if (error) {
-      setErrorMsg("Email atau kata sandi salah. Silakan coba lagi.");
+      if (error) {
+        setErrorMsg("Email atau kata sandi salah. Silakan coba lagi.");
+        setLoading(false);
+        return;
+      }
+
+      // Pakai hard redirect agar cookie Supabase langsung terbaca middleware
+      // dan state halaman login benar-benar ter-reset
+      window.location.replace("/");
+    } catch {
+      setErrorMsg("Terjadi kesalahan koneksi. Silakan coba lagi.");
       setLoading(false);
-      return;
     }
-
-    router.push("/");
-    router.refresh();
   };
 
   return (
-    <div className="grid min-h-dvh w-full bg-white text-black lg:grid-cols-[1.2fr_1fr]">
-      {/* Kolom Kiri: Branding, Headline & Gambar Ilustrasi */}
-      <section className="relative hidden flex-col justify-between border-r border-neutral-200 px-10 py-8 lg:flex">
-        <Link
-          href="/"
-          className="w-fit text-3xl font-extrabold tracking-tight text-black"
-        >
-          f<span className="text-red-600">.</span>
-        </Link>
+    <div className="flex min-h-dvh w-full flex-col justify-between bg-white text-neutral-950">
+      {/* Opsional: Jika nanti punya gambar banner hitam-putih, taruh di sini */}
+      {/* <div className="w-full overflow-hidden">
+        <Image src="/assets/login-banner.png" alt="" width={1440} height={320} className="w-full object-cover" priority />
+      </div> */}
 
-        <div className="mx-auto flex max-w-[520px] flex-col items-center text-center">
-          <h1 className="text-4xl font-semibold leading-tight tracking-tight text-black xl:text-[42px]">
-            Lihat momen sehari-hari dari{" "}
-            <span className="text-red-600">teman dekatmu.</span>
-          </h1>
-
-          <div className="mt-10 w-full max-w-[380px]">
+      {/* Form Login Tengah (Minimalis & Bersih ala Threads) */}
+      <main className="flex flex-1 flex-col items-center justify-center px-4 py-12">
+        <div className="w-full max-w-[370px]">
+          <div className="mb-6 flex flex-col items-center gap-3 text-center">
             <Image
-              src={LoginHeroImg}
-              alt="Ilustrasi momen teman dekat"
-              className="h-auto w-full object-contain"
+              src={Logo}
+              alt="Famora"
+              width={48}
+              height={48}
               priority
+              className="h-12 w-12 object-contain"
             />
-          </div>
-        </div>
-
-        <div className="h-6" aria-hidden="true" />
-      </section>
-
-      {/* Kolom Kanan: Form Login */}
-      <section className="flex flex-col items-center justify-center px-6 py-10 sm:px-12">
-        <div className="w-full max-w-[420px]">
-          <div className="mb-8 text-center lg:hidden">
-            <span className="text-4xl font-extrabold tracking-tight text-black">
-              f<span className="text-red-600">.</span>
-            </span>
+            <h1 className="text-[15px] font-bold tracking-tight text-neutral-950">
+              Login dengan akun Famora Anda
+            </h1>
           </div>
 
-          <h2 className="mb-5 text-xl font-semibold text-black">
-            Masuk ke{" "}
-            <span className="font-extrabold tracking-tight">
-              fam<span className="text-red-600">o</span>ra
-            </span>
-          </h2>
+          <form onSubmit={handleSubmit} className="space-y-2.5">
+            {/* Input Email */}
+            <input
+              id="email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Nama pengguna, telepon, atau email"
+              autoComplete="email"
+              required
+              className="w-full rounded-xl border border-neutral-200 bg-neutral-50/70 px-4 py-3.5 text-sm text-neutral-950 placeholder:text-neutral-400 transition focus:border-neutral-400 focus:bg-white focus:outline-none"
+            />
 
-          <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
-            {/* Input Email dengan Floating Label */}
-            <div className="relative rounded-2xl border border-neutral-300 transition-colors focus-within:border-red-600">
-              <input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder=" "
-                required
-                className="peer w-full bg-transparent px-4 pb-2.5 pt-6 text-sm text-black focus:outline-none"
-              />
-              <label
-                htmlFor="email"
-                className="pointer-events-none absolute left-4 top-2 text-[11px] font-medium text-neutral-500 transition-all duration-150 peer-placeholder-shown:top-1/2 peer-placeholder-shown:-translate-y-1/2 peer-placeholder-shown:text-sm peer-placeholder-shown:font-normal peer-focus:top-2 peer-focus:translate-y-0 peer-focus:text-[11px] peer-focus:font-medium"
-              >
-                Email
-              </label>
-            </div>
-
-            {/* Input Password dengan Floating Label */}
-            <div className="relative flex items-center rounded-2xl border border-neutral-300 transition-colors focus-within:border-red-600">
+            {/* Input Kata Sandi */}
+            <div className="relative flex items-center">
               <input
                 id="password"
                 type={showPassword ? "text" : "password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder=" "
+                placeholder="Kata Sandi"
+                autoComplete="current-password"
                 required
-                className="peer w-full bg-transparent pb-2.5 pl-4 pr-11 pt-6 text-sm text-black focus:outline-none"
+                className="w-full rounded-xl border border-neutral-200 bg-neutral-50/70 py-3.5 pl-4 pr-11 text-sm text-neutral-950 placeholder:text-neutral-400 transition focus:border-neutral-400 focus:bg-white focus:outline-none"
               />
-              <label
-                htmlFor="password"
-                className="pointer-events-none absolute left-4 top-2 text-[11px] font-medium text-neutral-500 transition-all duration-150 peer-placeholder-shown:top-1/2 peer-placeholder-shown:-translate-y-1/2 peer-placeholder-shown:text-sm peer-placeholder-shown:font-normal peer-focus:top-2 peer-focus:translate-y-0 peer-focus:text-[11px] peer-focus:font-medium"
-              >
-                Kata sandi
-              </label>
-
               {password.length > 0 && (
                 <button
                   type="button"
@@ -136,7 +113,7 @@ export default function LoginView() {
                       ? "Sembunyikan kata sandi"
                       : "Tampilkan kata sandi"
                   }
-                  className="absolute right-4 text-neutral-500 hover:text-black"
+                  className="absolute right-3.5 rounded-lg p-1 text-neutral-400 transition hover:text-neutral-900"
                 >
                   {showPassword ? (
                     <EyeOff className="h-4 w-4" />
@@ -149,39 +126,86 @@ export default function LoginView() {
 
             {/* Pesan Error */}
             {errorMsg && (
-              <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-600">
-                {errorMsg}
-              </p>
+              <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-600">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
             )}
 
-            {/* Tombol Masuk */}
+            {/* Tombol Login */}
             <button
               type="submit"
               disabled={!isFormValid || loading}
-              className={`mt-2 w-full rounded-full py-3 text-sm font-semibold text-white transition ${
+              className={`mt-1 flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-sm font-semibold text-white transition active:scale-[0.99] ${
                 isFormValid && !loading
-                  ? "bg-red-600 hover:bg-red-700"
-                  : "cursor-not-allowed bg-red-600/45"
+                  ? "bg-black hover:bg-neutral-800"
+                  : "cursor-not-allowed bg-black/85 opacity-80"
               }`}
             >
-              {loading ? "Memproses..." : "Masuk"}
+              {loading ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Memproses...</span>
+                </>
+              ) : (
+                <span>Login</span>
+              )}
             </button>
           </form>
 
+          {/* Lupa Kata Sandi */}
           <div className="mt-4 text-center">
             <button
               type="button"
-              className="text-sm font-medium text-neutral-800 hover:text-red-600 hover:underline"
+              className="text-xs font-medium text-neutral-400 transition hover:text-neutral-800"
             >
               Lupa kata sandi?
             </button>
           </div>
 
-          <div className="mt-10 text-center text-xs font-medium text-neutral-500">
-            Developed by Ahmad Fauzan | © 2026 Famora
+          {/* Divider "atau" */}
+          <div className="my-5 flex items-center justify-center gap-3">
+            <div className="h-px w-8 bg-neutral-200" />
+            <span className="text-xs text-neutral-400">atau</span>
+            <div className="h-px w-8 bg-neutral-200" />
+          </div>
+
+          {/* Kartu Info Akses Privat Keluarga */}
+          <div className="flex w-full items-center justify-between rounded-2xl border border-neutral-200 bg-white px-5 py-4 transition hover:bg-neutral-50/70">
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-neutral-100 bg-neutral-50 p-1.5">
+                <Image
+                  src={Logo}
+                  alt="Famora"
+                  width={28}
+                  height={28}
+                  className="h-full w-full object-contain"
+                />
+              </div>
+              <div className="text-left">
+                <p className="text-sm font-bold text-neutral-950">
+                  Khusus Keluarga Famora
+                </p>
+                <p className="mt-0.5 flex items-center gap-1 text-[11px] text-neutral-500">
+                  <Lock className="h-3 w-3 shrink-0" />
+                  Akun dibuat oleh Admin Keluarga
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-neutral-300" />
           </div>
         </div>
-      </section>
+      </main>
+
+      {/* Footer Minimal */}
+      <footer className="px-4 pb-6 pt-2 text-center text-[11px] text-neutral-400">
+        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+          <span>© 2026 Famora</span>
+          <span>Developed by Ahmad Fauzan</span>
+          <span className="hover:text-neutral-600">Ketentuan</span>
+          <span className="hover:text-neutral-600">Kebijakan Privasi</span>
+        </div>
+      </footer>
     </div>
   );
 }

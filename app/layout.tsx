@@ -1,5 +1,37 @@
+// import type { Metadata } from "next";
+// import { Poppins } from "next/font/google";
+// import "./globals.css";
+
+// const poppins = Poppins({
+//   subsets: ["latin"],
+//   weight: ["300", "400", "500", "600", "700", "800"],
+//   variable: "--font-poppins",
+//   display: "swap",
+// });
+
+// export const metadata: Metadata = {
+//   title: "Famora",
+//   description: "Famora | Indonesia",
+// };
+
+// export default function RootLayout({
+//   children,
+// }: Readonly<{
+//   children: React.ReactNode;
+// }>) {
+//   return (
+//     <html lang="id" className={poppins.variable}>
+//       <body
+//         className={`${poppins.className} font-sans antialiased bg-white text-black`}
+//       >
+//         {children}
+//       </body>
+//     </html>
+//   );
+// }
 import type { Metadata } from "next";
 import { Poppins } from "next/font/google";
+import SplashScreen from "@/components/SplashScreen";
 import "./globals.css";
 
 const poppins = Poppins({
@@ -24,6 +56,7 @@ export default function RootLayout({
       <body
         className={`${poppins.className} font-sans antialiased bg-white text-black`}
       >
+        <SplashScreen />
         {children}
       </body>
     </html>

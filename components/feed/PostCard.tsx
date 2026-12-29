@@ -12,7 +12,7 @@ import {
   Send,
   User,
 } from "lucide-react";
-import { FeedPost } from "@/components/PostDetailModal";
+import { FeedPost } from "@/components/post-detail/types";
 import { formatTimeAgo, isVideoUrl } from "./utils";
 
 interface PostCardProps {
