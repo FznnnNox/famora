@@ -12,6 +12,8 @@ import {
   Lock,
 } from "lucide-react";
 
+import InstallModal from "@/components/InstallModal";
+
 import { createClient } from "@/lib/supabase/client";
 import Logo from "@/app/icon.png";
 
@@ -195,6 +197,7 @@ export default function LoginView() {
             <ChevronRight className="h-4 w-4 shrink-0 text-neutral-300" />
           </div>
         </div>
+        <InstallModal />
       </main>
 
       {/* Footer Minimal */}
