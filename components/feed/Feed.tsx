@@ -7,6 +7,10 @@ import StoryViewer from "@/components/StoryViewer";
 import PostDetailModal from "@/components/post-detail/PostDetailModal";
 import type { FeedPost } from "@/components/post-detail/types";
 import ShareModal from "@/components/share/ShareModal";
+import UploadProgressBar, {
+  UPLOAD_PROGRESS_EVENT,
+  type UploadProgressDetail,
+} from "@/components/UploadProgressBar";
 import StoryStrip from "./StoryStrip";
 import PostCard from "./PostCard";
 import { useFeedData } from "./useFeedData";
@@ -33,11 +37,31 @@ export default function Feed() {
   } = useFeedData();
 
   const [activeStoryUserId, setActiveStoryUserId] = useState<string | null>(
-    null,
+    null
   );
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [sharePost, setSharePost] = useState<FeedPost | null>(null);
+
+  const [uploadState, setUploadState] = useState<UploadProgressDetail>({
+    visible: false,
+    progress: 0,
+    status: "uploading",
+    thumbnailUrl: null,
+  });
+
+  useEffect(() => {
+    const handleUploadProgress = (event: Event) => {
+      const customEvent = event as CustomEvent<UploadProgressDetail>;
+      if (customEvent.detail) {
+        setUploadState(customEvent.detail);
+      }
+    };
+
+    window.addEventListener(UPLOAD_PROGRESS_EVENT, handleUploadProgress);
+    return () =>
+      window.removeEventListener(UPLOAD_PROGRESS_EVENT, handleUploadProgress);
+  }, []);
 
   useEffect(() => {
     if (!openMenuId) return;
@@ -46,8 +70,6 @@ export default function Feed() {
     return () => window.removeEventListener("click", handleOutside);
   }, [openMenuId]);
 
-  // Hentikan & bisukan semua video di feed saat keluar halaman, tab disembunyikan,
-  // atau saat PostDetailModal / StoryViewer / ShareModal sedang dibuka
   useLayoutEffect(() => {
     const container = mainRef.current;
 
@@ -113,6 +135,18 @@ export default function Feed() {
           storyGroups={storyGroups}
           onSelectStory={setActiveStoryUserId}
         />
+
+        {uploadState.visible && (
+          <div className="mb-5 overflow-hidden rounded-xl border border-neutral-200 shadow-xs">
+            <UploadProgressBar
+              visible={uploadState.visible}
+              progress={uploadState.progress}
+              status={uploadState.status}
+              thumbnailUrl={uploadState.thumbnailUrl}
+              errorMessage={uploadState.errorMessage}
+            />
+          </div>
+        )}
 
         {loading ? (
           <div className="flex items-center justify-center py-20">
