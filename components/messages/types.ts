@@ -14,6 +14,8 @@ export interface DbMessage {
   created_at: string;
   deleted_by_sender?: boolean;
   deleted_by_receiver?: boolean;
+  delivered_at?: string | null;
+  read_at?: string | null;
 }
 
 export interface ConversationItem {

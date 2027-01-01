@@ -1,12 +1,13 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Bookmark,
   Heart,
   MessageCircle,
   MoreHorizontal,
   Send,
+  X,
 } from "lucide-react";
 import PostAvatar from "./PostAvatar";
 import { FeedPost } from "./types";
@@ -32,6 +33,26 @@ interface PostCommentsPaneProps {
   onShare: () => void;
 }
 
+type CommentItem = NonNullable<FeedPost["comments"]>[number];
+
+interface CommentThread {
+  parent: CommentItem;
+  replies: CommentItem[];
+}
+
+function renderCommentWithMentions(content: string) {
+  const parts = content.split(/(@[a-zA-Z0-9._]+)/g);
+  return parts.map((part, idx) =>
+    part.startsWith("@") ? (
+      <span key={idx} className="font-medium text-blue-600">
+        {part}
+      </span>
+    ) : (
+      <span key={idx}>{part}</span>
+    ),
+  );
+}
+
 export default function PostCommentsPane({
   post,
   isOwner,
@@ -53,24 +74,93 @@ export default function PostCommentsPane({
 }: PostCommentsPaneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [commentText, setCommentText] = useState("");
+  const [replyTo, setReplyTo] = useState<{
+    username: string;
+    parentId: string;
+  } | null>(null);
+  const [expandedThreads, setExpandedThreads] = useState<
+    Record<string, boolean>
+  >({});
   const [submitting, setSubmitting] = useState(false);
 
   const author = post.profiles;
   const username = author?.username || "user";
-  const sortedComments = [...(post.comments || [])].sort(
-    (a, b) =>
-      new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
-  );
+
+  // Kelompokkan komentar induk dan balasan (@username) secara otomatis
+  const threads = useMemo<CommentThread[]>(() => {
+    const sorted = [...(post.comments || [])].sort(
+      (a, b) =>
+        new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+    );
+
+    const result: CommentThread[] = [];
+    const lastParentByUser = new Map<string, CommentThread>();
+
+    for (const comment of sorted) {
+      const match = comment.content.trim().match(/^@([a-zA-Z0-9._]+)\b/);
+      const mentionedUser = match?.[1]?.toLowerCase();
+      const targetThread = mentionedUser
+        ? lastParentByUser.get(mentionedUser)
+        : undefined;
+
+      if (targetThread) {
+        targetThread.replies.push(comment);
+      } else {
+        const newThread: CommentThread = { parent: comment, replies: [] };
+        result.push(newThread);
+        const cUser = comment.profiles?.username?.toLowerCase();
+        if (cUser) {
+          lastParentByUser.set(cUser, newThread);
+        }
+      }
+    }
+
+    return result;
+  }, [post.comments]);
+
+  const toggleThread = (parentId: string) => {
+    setExpandedThreads((prev) => ({
+      ...prev,
+      [parentId]: !prev[parentId],
+    }));
+  };
+
+  const handleReply = (targetUsername: string, parentId: string) => {
+    const mention = `@${targetUsername} `;
+    setReplyTo({ username: targetUsername, parentId });
+    setCommentText((prev) =>
+      prev.startsWith(mention) ? prev : `${mention}${prev.trimStart()}`,
+    );
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+  };
+
+  const handleCancelReply = () => {
+    if (replyTo) {
+      const mention = `@${replyTo.username} `;
+      setCommentText((prev) =>
+        prev.startsWith(mention) ? prev.slice(mention.length) : prev,
+      );
+    }
+    setReplyTo(null);
+  };
 
   const handleSubmitComment = async (e: React.FormEvent) => {
     e.preventDefault();
     const content = commentText.trim();
     if (!content || submitting) return;
 
+    const activeParentId = replyTo?.parentId;
     setSubmitting(true);
     const ok = await onAddComment(post.id, content);
     if (ok) {
+      if (activeParentId) {
+        // Otomatis buka daftar balasan setelah mengirim reply
+        setExpandedThreads((prev) => ({ ...prev, [activeParentId]: true }));
+      }
       setCommentText("");
+      setReplyTo(null);
     }
     setSubmitting(false);
   };
@@ -152,10 +242,10 @@ export default function PostCommentsPane({
         </div>
       </div>
 
-      {/* Area Scroll: Caption + Daftar Komentar */}
+      {/* Area Scroll: Caption + Daftar Komentar & Balasan */}
       <div className="flex-1 overflow-y-auto px-4 py-4">
         {post.caption && (
-          <div className="mb-5 flex items-start gap-3">
+          <div className="mb-5 flex items-start gap-3 border-b border-neutral-100 pb-4">
             <PostAvatar url={author?.avatar_url} alt={username} />
             <div className="min-w-0 flex-1 text-sm leading-relaxed text-black">
               <p className="whitespace-pre-line break-words">
@@ -169,7 +259,7 @@ export default function PostCommentsPane({
           </div>
         )}
 
-        {sortedComments.length === 0 ? (
+        {threads.length === 0 ? (
           <div className="py-10 text-center">
             <p className="text-sm font-bold text-black">Belum ada komentar</p>
             <p className="mt-1 text-xs text-neutral-500">
@@ -177,24 +267,99 @@ export default function PostCommentsPane({
             </p>
           </div>
         ) : (
-          <div className="flex flex-col gap-4">
-            {sortedComments.map((comment) => {
-              const cUsername = comment.profiles?.username || "user";
+          <div className="flex flex-col gap-5">
+            {threads.map(({ parent, replies }) => {
+              const pUsername = parent.profiles?.username || "user";
+              const isExpanded = !!expandedThreads[parent.id];
+
               return (
-                <div key={comment.id} className="flex items-start gap-3">
-                  <PostAvatar
-                    url={comment.profiles?.avatar_url}
-                    alt={cUsername}
-                  />
-                  <div className="min-w-0 flex-1 text-sm leading-snug text-black">
-                    <p className="whitespace-pre-line break-words">
-                      <span className="mr-1.5 font-bold">{cUsername}</span>
-                      {comment.content}
-                    </p>
-                    <span className="mt-1 block text-xs text-neutral-400">
-                      {formatShortTime(comment.created_at)}
-                    </span>
+                <div key={parent.id}>
+                  {/* Komentar Induk */}
+                  <div className="flex items-start gap-3">
+                    <PostAvatar
+                      url={parent.profiles?.avatar_url}
+                      alt={pUsername}
+                    />
+                    <div className="min-w-0 flex-1 text-sm leading-snug text-black">
+                      <p className="whitespace-pre-line break-words">
+                        <span className="mr-1.5 font-bold">{pUsername}</span>
+                        {renderCommentWithMentions(parent.content)}
+                      </p>
+                      <div className="mt-1.5 flex items-center gap-4 text-xs text-neutral-400">
+                        <span>{formatShortTime(parent.created_at)}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleReply(pUsername, parent.id)}
+                          className="font-semibold text-neutral-500 transition hover:text-black"
+                        >
+                          Reply
+                        </button>
+                      </div>
+                    </div>
                   </div>
+
+                  {/* Bagian Balasan Berjenjang (Ala Instagram) */}
+                  {replies.length > 0 && (
+                    <div className="mt-2.5 pl-11">
+                      <button
+                        type="button"
+                        onClick={() => toggleThread(parent.id)}
+                        className="flex items-center gap-3 text-xs font-semibold text-neutral-500 transition hover:text-black"
+                      >
+                        <span className="h-[1px] w-7 bg-neutral-300" />
+                        <span>
+                          {isExpanded
+                            ? "Hide all replies"
+                            : `View all ${replies.length} ${
+                                replies.length === 1 ? "reply" : "replies"
+                              }`}
+                        </span>
+                      </button>
+
+                      {isExpanded && (
+                        <div className="mt-3 flex flex-col gap-3.5 pl-2">
+                          {replies.map((reply) => {
+                            const rUsername = reply.profiles?.username || "user";
+                            return (
+                              <div
+                                key={reply.id}
+                                className="flex items-start gap-3"
+                              >
+                                <div className="shrink-0">
+                                  <PostAvatar
+                                    url={reply.profiles?.avatar_url}
+                                    alt={rUsername}
+                                  />
+                                </div>
+                                <div className="min-w-0 flex-1 text-sm leading-snug text-black">
+                                  <p className="whitespace-pre-line break-words">
+                                    <span className="mr-1.5 font-bold">
+                                      {rUsername}
+                                    </span>
+                                    {renderCommentWithMentions(reply.content)}
+                                  </p>
+                                  <div className="mt-1.5 flex items-center gap-4 text-xs text-neutral-400">
+                                    <span>
+                                      {formatShortTime(reply.created_at)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleReply(rUsername, parent.id)
+                                      }
+                                      className="font-semibold text-neutral-500 transition hover:text-black"
+                                    >
+                                      Reply
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -263,6 +428,24 @@ export default function PostCommentsPane({
           </p>
         </div>
 
+        {/* Indikator Reply */}
+        {replyTo && (
+          <div className="flex items-center justify-between border-t border-neutral-100 bg-neutral-50 px-4 py-1.5 text-xs text-neutral-500">
+            <span>
+              Membalas{" "}
+              <strong className="text-black">@{replyTo.username}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={handleCancelReply}
+              aria-label="Batal membalas"
+              className="rounded-full p-0.5 text-neutral-500 hover:bg-neutral-200 hover:text-black"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         <form
           onSubmit={handleSubmitComment}
           className="flex items-center gap-3 border-t border-neutral-100 px-4 py-3"
@@ -272,7 +455,9 @@ export default function PostCommentsPane({
             type="text"
             value={commentText}
             onChange={(e) => setCommentText(e.target.value)}
-            placeholder="Tambahkan komentar..."
+            placeholder={
+              replyTo ? `Balas @${replyTo.username}...` : "Tambahkan komentar..."
+            }
             className="flex-1 bg-transparent text-sm text-black placeholder:text-neutral-400 focus:outline-none"
           />
           <button

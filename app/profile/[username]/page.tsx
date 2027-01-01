@@ -2,15 +2,20 @@
 
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   Bookmark,
+  ChevronDown,
+  ChevronLeft,
+  Copy,
   Grid3X3,
   Loader2,
+  MoreHorizontal,
   Play,
   Plus,
   User,
   UserCheck,
+  UserPlus,
 } from "lucide-react";
 
 import Sidebar from "@/components/Sidebar";
@@ -65,6 +70,7 @@ function isVideoUrl(url: string) {
 
 function ProfileContent() {
   const params = useParams<{ username: string }>();
+  const router = useRouter();
   const usernameParam = decodeURIComponent(params.username || "");
 
   const [profile, setProfile] = useState<ProfileData | null>(null);
@@ -78,9 +84,13 @@ function ProfileContent() {
   const [isFollowing, setIsFollowing] = useState(false);
   const [followLoading, setFollowLoading] = useState(false);
 
+  // Menu titik tiga & toast
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [menuToast, setMenuToast] = useState<string | null>(null);
+
   // Story aktif 24 jam (untuk ring merah di avatar profil)
   const [activeStories, setActiveStories] = useState<StoryItem[]>([]);
-  // Grup sorotan (untuk baris lingkaran di bawah tombol Edit profil)
+  // Grup sorotan (untuk baris lingkaran di bawah tombol aksi)
   const [highlights, setHighlights] = useState<HighlightGroup[]>([]);
 
   const [viewerStories, setViewerStories] = useState<StoryItem[]>([]);
@@ -91,6 +101,29 @@ function ProfileContent() {
   const [activeTab, setActiveTab] = useState<"posts" | "saved" | "tagged">("posts");
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [isCreateStoryOpen, setIsCreateStoryOpen] = useState(false);
+
+  const showMenuToast = (msg: string) => {
+    setMenuToast(msg);
+    setTimeout(() => setMenuToast(null), 2500);
+  };
+
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    const closeMenu = () => setProfileMenuOpen(false);
+    window.addEventListener("click", closeMenu);
+    return () => window.removeEventListener("click", closeMenu);
+  }, [profileMenuOpen]);
+
+  const handleShareProfile = async () => {
+    setProfileMenuOpen(false);
+    const url = `${window.location.origin}/profile/${profile?.username}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showMenuToast("Link profil disalin!");
+    } catch {
+      showMenuToast("Gagal menyalin link profil.");
+    }
+  };
 
   const loadFollowStats = useCallback(
     async (targetUserId: string, currentUserId: string | null) => {
@@ -161,7 +194,6 @@ function ProfileContent() {
     const rows = (data || []) as unknown as DbStory[];
     const nowMs = Date.now();
 
-    // 1. Story aktif (belum lewat 24 jam) untuk ring merah di avatar
     const liveRows = rows.filter(
       (s) => new Date(s.expires_at).getTime() > nowMs
     );
@@ -178,7 +210,6 @@ function ProfileContent() {
       }))
     );
 
-    // 2. Kelompokkan ke Sorotan berdasarkan highlight_title
     const map = new Map<string, DbStory[]>();
     for (const s of rows) {
       const label = (s.highlight_title || "").trim() || "Story";
@@ -345,7 +376,6 @@ function ProfileContent() {
     const prevFollowing = isFollowing;
     const prevCount = followersCount;
 
-    // Optimistic update
     setIsFollowing(!prevFollowing);
     setFollowersCount(prevFollowing ? Math.max(0, prevCount - 1) : prevCount + 1);
 
@@ -545,166 +575,314 @@ function ProfileContent() {
     <div className="flex min-h-screen w-full bg-white text-black">
       <Sidebar />
 
-      <main className="mx-auto w-full max-w-[935px] flex-1 px-4 pb-24 pt-10 sm:px-6">
-        {/* Header Profil */}
-        <section className="flex flex-col gap-6 sm:flex-row sm:items-center sm:gap-14">
+      <main className="mx-auto w-full max-w-[980px] flex-1 pb-24 sm:px-6 sm:pt-9">
+        {/* Top Bar Khusus Mobile */}
+        <header className="sticky top-0 z-20 flex items-center justify-between border-b border-neutral-100 bg-white/95 px-3 py-3 backdrop-blur-xs sm:hidden">
           <button
             type="button"
-            disabled={activeStories.length === 0}
-            onClick={() => {
-              if (activeStories.length > 0) {
-                setActiveHighlightIndex(null);
-                setViewerStories(activeStories);
-                setActiveStoryIndex(0);
-              }
-            }}
-            className={`mx-auto h-32 w-32 shrink-0 rounded-full p-1 transition sm:mx-0 sm:h-36 sm:w-36 ${
-              activeStories.length > 0
-                ? "cursor-pointer border-[3px] border-red-600 hover:scale-[1.02]"
-                : "cursor-default border border-neutral-200"
-            }`}
+            onClick={() => router.back()}
+            aria-label="Kembali"
+            className="rounded-full p-1 text-black active:bg-neutral-100"
           >
-            {profile.avatar_url ? (
-              <img
-                src={profile.avatar_url}
-                alt={profile.username}
-                className="h-full w-full rounded-full object-cover"
-              />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center rounded-full bg-black text-white">
-                <User className="h-14 w-14 fill-white stroke-none" />
-              </div>
-            )}
+            <ChevronLeft className="h-6 w-6" strokeWidth={2} />
           </button>
+          <span className="truncate text-base font-bold text-black">
+            {profile.username}
+          </span>
+          <div className="w-8" aria-hidden="true" />
+        </header>
 
-          <div className="flex-1">
-            <h1 className="text-2xl font-bold tracking-tight text-black">
-              {profile.username}
-            </h1>
-            {profile.full_name && (
-              <p className="mt-1 text-sm text-neutral-800">{profile.full_name}</p>
-            )}
-
-            <div className="mt-4 flex items-center gap-6 text-sm">
-              <span>
-                <strong className="font-bold text-black">{posts.length}</strong>{" "}
-                postingan
-              </span>
-              <span>
-                <strong className="font-bold text-black">{followersCount}</strong>{" "}
-                pengikut
-              </span>
-              <span>
-                <strong className="font-bold text-black">{followingCount}</strong>{" "}
-                mengikuti
-              </span>
-            </div>
-
-            <p className="mt-3 text-sm text-neutral-500">@{profile.username}</p>
-            {profile.bio && (
-              <p className="mt-1 whitespace-pre-line text-sm text-black">
-                {profile.bio}
-              </p>
-            )}
-          </div>
-        </section>
-
-        {/* Tombol Aksi */}
-        <section className="mt-6">
-          {isOwnProfile ? (
-            <div className="grid grid-cols-2 gap-3">
+        {/* Wrapper Header + Tombol + Sorotan (Lebih ramping di tengah pada desktop) */}
+        <div className="mx-auto w-full sm:max-w-[680px]">
+          {/* Header Profil */}
+          <section className="px-4 pt-4 sm:px-0 sm:pt-0">
+            <div className="flex items-center gap-6 sm:items-start sm:gap-10">
+              {/* Avatar Kiri */}
               <button
                 type="button"
-                className="rounded-xl bg-neutral-100 py-2.5 text-sm font-semibold text-black transition hover:bg-neutral-200"
-              >
-                Edit profil
-              </button>
-              <button
-                type="button"
-                className="rounded-xl bg-neutral-100 py-2.5 text-sm font-semibold text-black transition hover:bg-neutral-200"
-              >
-                Lihat arsip
-              </button>
-            </div>
-          ) : myId ? (
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                disabled={followLoading}
-                onClick={handleToggleFollow}
-                className={`rounded-xl py-2.5 text-sm font-semibold transition disabled:opacity-60 ${
-                  isFollowing
-                    ? "bg-neutral-100 text-black hover:bg-neutral-200"
-                    : "bg-[#4A5DF9] text-white hover:bg-[#3B4EE0]"
+                disabled={activeStories.length === 0}
+                onClick={() => {
+                  if (activeStories.length > 0) {
+                    setActiveHighlightIndex(null);
+                    setViewerStories(activeStories);
+                    setActiveStoryIndex(0);
+                  }
+                }}
+                className={`h-20 w-20 shrink-0 rounded-full p-[3px] transition sm:h-[150px] sm:w-[150px] ${
+                  activeStories.length > 0
+                    ? "cursor-pointer border-[2.5px] border-red-600 hover:scale-[1.02]"
+                    : "cursor-default border border-neutral-200"
                 }`}
               >
-                {followLoading ? (
-                  <Loader2 className="mx-auto h-4 w-4 animate-spin" />
-                ) : isFollowing ? (
-                  "Mengikuti"
+                {profile.avatar_url ? (
+                  <img
+                    src={profile.avatar_url}
+                    alt={profile.username}
+                    className="h-full w-full rounded-full object-cover"
+                  />
                 ) : (
-                  "Ikuti"
+                  <div className="flex h-full w-full items-center justify-center rounded-full bg-black text-white">
+                    <User className="h-9 w-9 fill-white stroke-none sm:h-16 sm:w-16" />
+                  </div>
                 )}
               </button>
 
-              <Link
-                href={`/messages?user=${profile.id}`}
-                className="flex items-center justify-center rounded-xl bg-neutral-100 py-2.5 text-sm font-semibold text-black transition hover:bg-neutral-200"
-              >
-                Pesan
-              </Link>
+              {/* Info Kanan: Username + Nama + Statistik + Bio Desktop */}
+              <div className="min-w-0 flex-1 sm:pt-1">
+                <div className="flex items-center justify-between gap-2 sm:justify-start">
+                  <h1 className="truncate text-lg font-bold tracking-tight text-black sm:text-[22px]">
+                    {profile.username}
+                  </h1>
+
+                  {/* Dropdown Titik Tiga (...) */}
+                  <div className="relative" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={() => setProfileMenuOpen((prev) => !prev)}
+                      aria-label="Opsi profil"
+                      className="rounded-full p-1 text-black hover:bg-neutral-100"
+                    >
+                      <MoreHorizontal className="h-5 w-5" />
+                    </button>
+
+                    {profileMenuOpen && (
+                      <div className="absolute right-0 top-full z-40 mt-2 w-56 overflow-hidden rounded-2xl border border-neutral-100 bg-white py-2 shadow-[0_8px_30px_rgba(0,0,0,0.12)] sm:left-0 sm:right-auto">
+                        {!isOwnProfile && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setProfileMenuOpen(false);
+                                showMenuToast(`@${profile.username} diblokir`);
+                              }}
+                              className="flex w-full items-center px-5 py-3 text-left text-sm font-normal text-red-500 transition hover:bg-neutral-50"
+                            >
+                              Block
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setProfileMenuOpen(false);
+                                showMenuToast(`@${profile.username} dibatasi`);
+                              }}
+                              className="flex w-full items-center px-5 py-3 text-left text-sm font-normal text-red-500 transition hover:bg-neutral-50"
+                            >
+                              Restrict
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setProfileMenuOpen(false);
+                                showMenuToast("Profil dilaporkan");
+                              }}
+                              className="flex w-full items-center px-5 py-3 text-left text-sm font-normal text-red-500 transition hover:bg-neutral-50"
+                            >
+                              Report
+                            </button>
+                          </>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={handleShareProfile}
+                          className="flex w-full items-center px-5 py-3 text-left text-sm font-normal text-black transition hover:bg-neutral-50"
+                        >
+                          Share this profile
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileMenuOpen(false);
+                            showMenuToast(`Akun @${profile.username}`);
+                          }}
+                          className="flex w-full items-center px-5 py-3 text-left text-sm font-normal text-black transition hover:bg-neutral-50"
+                        >
+                          About this account
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Full Name Desktop (tepat di bawah username) */}
+                {profile.full_name && (
+                  <p className="mt-0.5 hidden text-sm text-neutral-900 sm:block">
+                    {profile.full_name}
+                  </p>
+                )}
+
+                {/* Statistik */}
+                <div className="mt-3 flex items-center gap-6 text-sm sm:mt-3.5 sm:gap-7">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:gap-1">
+                    <strong className="text-[15px] font-bold leading-tight text-black sm:text-sm">
+                      {posts.length.toLocaleString("id-ID")}
+                    </strong>
+                    <span className="text-xs text-neutral-600 sm:text-sm sm:text-neutral-800">
+                      postingan
+                    </span>
+                  </div>
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:gap-1">
+                    <strong className="text-[15px] font-bold leading-tight text-black sm:text-sm">
+                      {followersCount.toLocaleString("id-ID")}
+                    </strong>
+                    <span className="text-xs text-neutral-600 sm:text-sm sm:text-neutral-800">
+                      pengikut
+                    </span>
+                  </div>
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:gap-1">
+                    <strong className="text-[15px] font-bold leading-tight text-black sm:text-sm">
+                      {followingCount.toLocaleString("id-ID")}
+                    </strong>
+                    <span className="text-xs text-neutral-600 sm:text-sm sm:text-neutral-800">
+                      mengikuti
+                    </span>
+                  </div>
+                </div>
+
+                {/* Bio Desktop */}
+                <div className="mt-3.5 hidden sm:block">
+                  {profile.bio && (
+                    <p className="whitespace-pre-line text-sm leading-snug text-black">
+                      {profile.bio}
+                    </p>
+                  )}
+                  <p className="mt-1.5 text-sm font-semibold text-neutral-900">
+                    @{profile.username}
+                  </p>
+                </div>
+              </div>
             </div>
-          ) : null}
-        </section>
 
-        {/* Daftar Sorotan (Highlights) / Tombol Baru */}
-        <section className="mt-8">
-          <div className="no-scrollbar flex items-center gap-5 overflow-x-auto py-1">
-            {isOwnProfile && (
-              <button
-                type="button"
-                onClick={() => setIsCreateStoryOpen(true)}
-                className="flex shrink-0 flex-col items-center gap-1.5"
-              >
-                <div className="flex h-[74px] w-[74px] items-center justify-center rounded-full border border-neutral-300 bg-neutral-50 text-neutral-400 transition hover:border-red-600 hover:text-red-600">
-                  <Plus className="h-8 w-8" strokeWidth={1.5} />
-                </div>
-                <span className="text-xs font-medium text-black">Baru</span>
-              </button>
-            )}
+            {/* Bio Mobile (di bawah avatar) */}
+            <div className="mt-3 sm:hidden">
+              {profile.full_name && (
+                <p className="text-sm font-bold text-black">{profile.full_name}</p>
+              )}
+              {profile.bio && (
+                <p className="mt-0.5 whitespace-pre-line text-sm leading-snug text-black">
+                  {profile.bio}
+                </p>
+              )}
+              <p className="mt-1 text-xs font-semibold text-neutral-700">
+                @{profile.username}
+              </p>
+            </div>
+          </section>
 
-            {highlights.map((group, idx) => (
-              <button
-                key={group.key}
-                type="button"
-                onClick={() => {
-                  setActiveHighlightIndex(idx);
-                  setViewerStories(group.items);
-                  setActiveStoryIndex(0);
-                }}
-                className="flex shrink-0 flex-col items-center gap-1.5"
-              >
-                <div className="h-[74px] w-[74px] rounded-full border border-neutral-300 p-0.5 transition-transform hover:scale-105">
-                  <img
-                    src={group.coverUrl}
-                    alt={group.title}
-                    className="h-full w-full rounded-full object-cover"
-                  />
-                </div>
-                <span className="w-[74px] truncate text-center text-xs font-medium text-black">
-                  {group.title}
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
+          {/* Tombol Aksi Lebar Penuh Ala Instagram Desktop */}
+          <section className="mt-4 px-4 sm:mt-7 sm:px-0">
+            {isOwnProfile ? (
+              <div className="flex items-center gap-2 sm:gap-3">
+                <Link
+                  href="/profile/edit"
+                  className="flex flex-1 items-center justify-center rounded-xl bg-neutral-100 py-2 text-sm font-semibold text-black transition hover:bg-neutral-200 sm:py-2.5"
+                >
+                  Edit profil
+                </Link>
+                <button
+                  type="button"
+                  className="flex-1 rounded-xl bg-neutral-100 py-2 text-sm font-semibold text-black transition hover:bg-neutral-200 sm:py-2.5"
+                >
+                  Lihat arsip
+                </button>
+              </div>
+            ) : myId ? (
+              <div className="flex items-center gap-2 sm:gap-3">
+                <button
+                  type="button"
+                  disabled={followLoading}
+                  onClick={handleToggleFollow}
+                  className={`flex flex-1 items-center justify-center gap-1 rounded-xl py-2 text-sm font-semibold transition disabled:opacity-60 sm:py-2.5 ${
+                    isFollowing
+                      ? "bg-neutral-100 text-black hover:bg-neutral-200"
+                      : "bg-[#4A5DF9] text-white hover:bg-[#3B4EE0]"
+                  }`}
+                >
+                  {followLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : isFollowing ? (
+                    <>
+                      <span>Mengikuti</span>
+                      <ChevronDown className="h-4 w-4" strokeWidth={2.2} />
+                    </>
+                  ) : (
+                    "Ikuti"
+                  )}
+                </button>
 
-        {/* Tab Navigasi */}
-        <div className="mt-8 grid grid-cols-3 border-t border-neutral-200">
+                <Link
+                  href={`/messages?user=${profile.id}`}
+                  className="flex flex-1 items-center justify-center rounded-xl bg-neutral-100 py-2 text-sm font-semibold text-black transition hover:bg-neutral-200 sm:py-2.5"
+                >
+                  Pesan
+                </Link>
+
+                <button
+                  type="button"
+                  onClick={handleShareProfile}
+                  aria-label="Bagikan profil"
+                  className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-black transition hover:bg-neutral-200 sm:flex"
+                >
+                  <UserPlus className="h-4 w-4" strokeWidth={2} />
+                </button>
+              </div>
+            ) : null}
+          </section>
+
+          {/* Daftar Sorotan (Highlights) / Tombol Baru */}
+          {(isOwnProfile || highlights.length > 0) && (
+            <section className="mt-5 px-4 sm:mt-8 sm:px-0">
+              <div className="no-scrollbar flex items-center gap-4 overflow-x-auto py-1 sm:gap-6">
+                {isOwnProfile && (
+                  <button
+                    type="button"
+                    onClick={() => setIsCreateStoryOpen(true)}
+                    className="flex shrink-0 flex-col items-center gap-1.5"
+                  >
+                    <div className="flex h-16 w-16 items-center justify-center rounded-full border border-neutral-300 bg-neutral-50 text-neutral-400 transition hover:border-red-600 hover:text-red-600 sm:h-[78px] sm:w-[78px]">
+                      <Plus className="h-7 w-7 sm:h-8 sm:w-8" strokeWidth={1.5} />
+                    </div>
+                    <span className="text-xs font-medium text-black">Baru</span>
+                  </button>
+                )}
+
+                {highlights.map((group, idx) => (
+                  <button
+                    key={group.key}
+                    type="button"
+                    onClick={() => {
+                      setActiveHighlightIndex(idx);
+                      setViewerStories(group.items);
+                      setActiveStoryIndex(0);
+                    }}
+                    className="flex shrink-0 flex-col items-center gap-1.5"
+                  >
+                    <div className="h-16 w-16 rounded-full border border-neutral-300 p-0.5 transition-transform hover:scale-105 sm:h-[78px] sm:w-[78px]">
+                      <img
+                        src={group.coverUrl}
+                        alt={group.title}
+                        className="h-full w-full rounded-full object-cover"
+                      />
+                    </div>
+                    <span className="w-16 truncate text-center text-xs font-medium text-black sm:w-[78px]">
+                      {group.title}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+
+        {/* Tab Navigasi (Underline di bawah ikon ala Instagram Web baru) */}
+        <div className="mt-5 grid grid-cols-3 border-b border-neutral-200 sm:mt-10 sm:flex sm:items-center sm:justify-center sm:gap-28">
           <button
             type="button"
             onClick={() => setActiveTab("posts")}
-            className={`flex items-center justify-center border-t-2 py-3 transition ${
+            className={`-mb-px flex items-center justify-center border-b-2 py-3 transition sm:px-6 ${
               activeTab === "posts"
                 ? "border-black text-black"
                 : "border-transparent text-neutral-400 hover:text-black"
@@ -716,7 +894,7 @@ function ProfileContent() {
           <button
             type="button"
             onClick={() => setActiveTab("saved")}
-            className={`flex items-center justify-center border-t-2 py-3 transition ${
+            className={`-mb-px flex items-center justify-center border-b-2 py-3 transition sm:px-6 ${
               activeTab === "saved"
                 ? "border-black text-black"
                 : "border-transparent text-neutral-400 hover:text-black"
@@ -728,7 +906,7 @@ function ProfileContent() {
           <button
             type="button"
             onClick={() => setActiveTab("tagged")}
-            className={`flex items-center justify-center border-t-2 py-3 transition ${
+            className={`-mb-px flex items-center justify-center border-b-2 py-3 transition sm:px-6 ${
               activeTab === "tagged"
                 ? "border-black text-black"
                 : "border-transparent text-neutral-400 hover:text-black"
@@ -739,7 +917,7 @@ function ProfileContent() {
           </button>
         </div>
 
-        {/* Grid Postingan */}
+        {/* Grid Postingan: 3 kolom di mobile, 4 kolom di desktop */}
         {displayedPosts.length === 0 ? (
           <div className="py-20 text-center">
             <p className="text-sm font-semibold text-neutral-500">
@@ -751,11 +929,12 @@ function ProfileContent() {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-3 gap-1">
+          <div className="grid grid-cols-3 gap-0.5 sm:gap-1 md:grid-cols-4">
             {displayedPosts.map((post) => {
               const cover = post.media_urls?.[0];
               if (!cover) return null;
               const isVideo = isVideoUrl(cover);
+              const isMulti = (post.media_urls?.length || 0) > 1;
 
               return (
                 <button
@@ -773,16 +952,23 @@ function ProfileContent() {
                         preload="metadata"
                         className="h-full w-full object-cover transition duration-200 group-hover:scale-105"
                       />
-                      <span className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white">
-                        <Play className="h-3.5 w-3.5 fill-white" />
+                      <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center text-white drop-shadow">
+                        <Play className="h-4 w-4 fill-white" />
                       </span>
                     </>
                   ) : (
-                    <img
-                      src={cover}
-                      alt={post.caption || "Postingan"}
-                      className="h-full w-full object-cover transition duration-200 group-hover:scale-105"
-                    />
+                    <>
+                      <img
+                        src={cover}
+                        alt={post.caption || "Postingan"}
+                        className="h-full w-full object-cover transition duration-200 group-hover:scale-105"
+                      />
+                      {isMulti && (
+                        <span className="absolute right-2 top-2 text-white drop-shadow">
+                          <Copy className="h-4 w-4" strokeWidth={2.2} />
+                        </span>
+                      )}
+                    </>
                   )}
                 </button>
               );
@@ -864,6 +1050,13 @@ function ProfileContent() {
               : null
           }
         />
+      )}
+
+      {/* Notifikasi Toast */}
+      {menuToast && (
+        <div className="fixed bottom-20 left-1/2 z-[90] -translate-x-1/2 rounded-full bg-black/85 px-4 py-2 text-xs font-medium text-white shadow-lg">
+          {menuToast}
+        </div>
       )}
     </div>
   );

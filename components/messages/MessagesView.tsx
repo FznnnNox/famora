@@ -19,6 +19,15 @@ import {
   saveChatSettingsMap,
 } from "./utils";
 
+const VOICE_PREFIX = "__famora_voice__:";
+
+function formatMessagePreview(content: string, isFromMe: boolean) {
+  if (content.trim().startsWith(VOICE_PREFIX)) {
+    return isFromMe ? "Kamu mengirim pesan suara" : "Mengirim pesan suara";
+  }
+  return content;
+}
+
 function MessagesViewContent() {
   const searchParams = useSearchParams();
   const initialUserId = searchParams.get("user");
@@ -27,6 +36,7 @@ function MessagesViewContent() {
   const [members, setMembers] = useState<ProfileItem[]>([]);
   const [messages, setMessages] = useState<DbMessage[]>([]);
   const [loading, setLoading] = useState(true);
+  const [onlineUserIds, setOnlineUserIds] = useState<string[]>([]);
 
   const [seenMap, setSeenMap] = useState<Record<string, string>>({});
   const [settingsMap, setSettingsMap] = useState<
@@ -42,11 +52,40 @@ function MessagesViewContent() {
   const [tab, setTab] = useState<"messages" | "requests">("messages");
   const [isNewChatOpen, setIsNewChatOpen] = useState(false);
 
-  const markChatRead = useCallback((peerId: string) => {
-    saveChatSeen(peerId);
-    setSeenMap(getChatSeenMap());
-    markMessagesAsSeen();
-  }, []);
+  const markChatRead = useCallback(
+    async (peerId: string) => {
+      saveChatSeen(peerId);
+      setSeenMap(getChatSeenMap());
+      markMessagesAsSeen();
+
+      if (!myProfile?.id) return;
+      const now = new Date().toISOString();
+      const supabase = createClient();
+
+      // Update optimistik di state lokal
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.sender_id === peerId &&
+          m.receiver_id === myProfile.id &&
+          !m.read_at
+            ? { ...m, delivered_at: m.delivered_at || now, read_at: now }
+            : m,
+        ),
+      );
+
+      const { error } = await supabase
+        .from("messages")
+        .update({ delivered_at: now, read_at: now })
+        .eq("sender_id", peerId)
+        .eq("receiver_id", myProfile.id)
+        .is("read_at", null);
+
+      if (error) {
+        console.error("Gagal update read_at:", error.message);
+      }
+    },
+    [myProfile?.id],
+  );
 
   const loadData = useCallback(async () => {
     const supabase = createClient();
@@ -89,7 +128,7 @@ function MessagesViewContent() {
       supabase
         .from("messages")
         .select(
-          "id, sender_id, receiver_id, content, created_at, deleted_by_sender, deleted_by_receiver",
+          "id, sender_id, receiver_id, content, created_at, deleted_by_sender, deleted_by_receiver, delivered_at, read_at",
         )
         .or(
           `and(sender_id.eq.${user.id},deleted_by_sender.eq.false),and(receiver_id.eq.${user.id},deleted_by_receiver.eq.false)`,
@@ -106,7 +145,25 @@ function MessagesViewContent() {
     if (messagesRes.error) {
       console.error("Gagal memuat pesan:", messagesRes.error.message);
     } else {
-      setMessages((messagesRes.data || []) as DbMessage[]);
+      const loadedMessages = (messagesRes.data || []) as DbMessage[];
+      setMessages(loadedMessages);
+
+      // Tandai pesan masuk yang belum berstatus delivered saat halaman dibuka
+      const hasUndelivered = loadedMessages.some(
+        (m) => m.receiver_id === user.id && !m.delivered_at,
+      );
+      if (hasUndelivered) {
+        const now = new Date().toISOString();
+        const { error } = await supabase
+          .from("messages")
+          .update({ delivered_at: now })
+          .eq("receiver_id", user.id)
+          .is("delivered_at", null);
+
+        if (error) {
+          console.error("Gagal update delivered_at:", error.message);
+        }
+      }
     }
 
     setSeenMap(getChatSeenMap());
@@ -130,6 +187,32 @@ function MessagesViewContent() {
     }
   }, [loading, initialUserId, members, markChatRead]);
 
+  // Presence global untuk melacak pengguna yang sedang online
+  useEffect(() => {
+    if (!myProfile?.id) return;
+    const supabase = createClient();
+
+    const presenceChannel = supabase.channel("famora-online-users", {
+      config: { presence: { key: myProfile.id } },
+    });
+
+    presenceChannel
+      .on("presence", { event: "sync" }, () => {
+        const state = presenceChannel.presenceState();
+        setOnlineUserIds(Object.keys(state));
+      })
+      .subscribe(async (status) => {
+        if (status === "SUBSCRIBED") {
+          await presenceChannel.track({ online_at: new Date().toISOString() });
+        }
+      });
+
+    return () => {
+      supabase.removeChannel(presenceChannel);
+    };
+  }, [myProfile?.id]);
+
+  // Realtime INSERT & UPDATE pesan
   useEffect(() => {
     if (!myProfile?.id) return;
     const supabase = createClient();
@@ -153,12 +236,43 @@ function MessagesViewContent() {
           if (isForMe && newMsg.deleted_by_receiver) return;
 
           setMessages((prev) => {
-            if (prev.some((m) => m.id === newMsg.id)) return prev;
-            return [...prev, newMsg];
+            const exists = prev.some((m) => m.id === newMsg.id);
+            const next = exists ? prev : [...prev, newMsg];
+
+            // Jika lawan bicara membalas, pesan kita sebelumnya otomatis dianggap terbaca
+            if (isForMe) {
+              const now = new Date().toISOString();
+              return next.map((m) =>
+                m.sender_id === myProfile.id &&
+                m.receiver_id === newMsg.sender_id &&
+                !m.read_at
+                  ? { ...m, delivered_at: m.delivered_at || now, read_at: now }
+                  : m,
+              );
+            }
+
+            return next;
           });
 
-          if (isForMe && selectedUserId === newMsg.sender_id) {
-            markChatRead(newMsg.sender_id);
+          if (isForMe) {
+            if (selectedUserId === newMsg.sender_id) {
+              markChatRead(newMsg.sender_id);
+            } else if (!newMsg.delivered_at) {
+              const now = new Date().toISOString();
+              supabase
+                .from("messages")
+                .update({ delivered_at: now })
+                .eq("id", newMsg.id)
+                .is("delivered_at", null)
+                .then(({ error }) => {
+                  if (error) {
+                    console.error(
+                      "Gagal update delivered_at (realtime):",
+                      error.message,
+                    );
+                  }
+                });
+            }
           }
         },
       )
@@ -176,9 +290,14 @@ function MessagesViewContent() {
             (updated.receiver_id === myProfile.id &&
               updated.deleted_by_receiver);
 
-          if (hiddenForMe) {
-            setMessages((prev) => prev.filter((m) => m.id !== updated.id));
-          }
+          setMessages((prev) => {
+            if (hiddenForMe) {
+              return prev.filter((m) => m.id !== updated.id);
+            }
+            return prev.map((m) =>
+              m.id === updated.id ? { ...m, ...updated } : m,
+            );
+          });
         },
       )
       .subscribe();
@@ -221,11 +340,24 @@ function MessagesViewContent() {
     const q = searchQuery.trim().toLowerCase();
 
     return members
-      .map((member) => ({
-        member,
-        lastMsg: lastMsgMap.get(member.id) || null,
-        unreadCount: unreadMap.get(member.id) || 0,
-      }))
+      .map((member) => {
+        const rawLastMsg = lastMsgMap.get(member.id) || null;
+        const lastMsg = rawLastMsg
+          ? {
+              ...rawLastMsg,
+              content: formatMessagePreview(
+                rawLastMsg.content,
+                rawLastMsg.sender_id === myProfile.id,
+              ),
+            }
+          : null;
+
+        return {
+          member,
+          lastMsg,
+          unreadCount: unreadMap.get(member.id) || 0,
+        };
+      })
       .filter(({ member }) => {
         if (!q) return true;
         const name = (member.full_name || "").toLowerCase();
@@ -258,15 +390,18 @@ function MessagesViewContent() {
   const insertMessage = async (content: string) => {
     if (!myProfile || !selectedMember) return;
     const supabase = createClient();
+    const isPeerOnline = onlineUserIds.includes(selectedMember.id);
+
     const { data, error } = await supabase
       .from("messages")
       .insert({
         sender_id: myProfile.id,
         receiver_id: selectedMember.id,
         content,
+        delivered_at: isPeerOnline ? new Date().toISOString() : null,
       })
       .select(
-        "id, sender_id, receiver_id, content, created_at, deleted_by_sender, deleted_by_receiver",
+        "id, sender_id, receiver_id, content, created_at, deleted_by_sender, deleted_by_receiver, delivered_at, read_at",
       )
       .single();
 

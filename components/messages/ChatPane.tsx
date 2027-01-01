@@ -1,15 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import dynamic from "next/dynamic";
-import Link from "next/link";
-import { EmojiStyle, Theme, type EmojiClickData } from "emoji-picker-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Image as ImageIcon,
-  ImagePlus,
   Info,
-  Loader2,
   Mic,
   Phone,
   Send,
@@ -19,32 +14,27 @@ import {
   X,
 } from "lucide-react";
 
-import MessageAvatar from "./MessageAvatar";
-import type { ChatPeerSettings, DbMessage, ProfileItem } from "./types";
-import {
-  extractImageUrl,
-  extractVoiceUrl,
-  formatClockTime,
-  getChatTheme,
-} from "./utils";
+import type {
+  ChatPeerSettings,
+  ChatThemeKey,
+  DbMessage,
+  ProfileItem,
+} from "./types";
 
-const EmojiPicker = dynamic(() => import("emoji-picker-react"), {
-  ssr: false,
-  loading: () => (
-    <div className="flex h-[360px] w-[320px] items-center justify-center rounded-2xl border border-neutral-200 bg-white text-neutral-400">
-      <Loader2 className="h-5 w-5 animate-spin" />
-    </div>
-  ),
-});
+const VOICE_PREFIX = "__famora_voice__:";
+const IMAGE_PREFIX = "__famora_img__:";
 
-interface StagedImage {
-  id: string;
-  file: File;
-  previewUrl: string;
-}
+const THEME_BUBBLE_MAP: Record<ChatThemeKey, string> = {
+  default: "bg-[#3797F0] text-white",
+  ocean: "bg-gradient-to-br from-sky-500 to-blue-700 text-white",
+  sunset: "bg-gradient-to-br from-orange-500 to-pink-600 text-white",
+  forest: "bg-gradient-to-br from-emerald-500 to-teal-700 text-white",
+  berry: "bg-gradient-to-br from-fuchsia-500 to-purple-700 text-white",
+  mono: "bg-neutral-900 text-white",
+};
 
 interface ChatPaneProps {
-  myId: string | undefined;
+  myId?: string;
   selectedMember: ProfileItem | null;
   activeMessages: DbMessage[];
   peerSettings: ChatPeerSettings;
@@ -54,11 +44,59 @@ interface ChatPaneProps {
   uploadingMedia: boolean;
   onDraftChange: (value: string) => void;
   onSend: (e: React.FormEvent) => void;
-  onSendImages: (files: File[], caption: string) => Promise<void>;
-  onSendVoice: (blob: Blob) => Promise<void>;
+  onSendImages: (files: File[], caption: string) => Promise<void> | void;
+  onSendVoice: (blob: Blob) => Promise<void> | void;
   onBack: () => void;
   onOpenNewChat: () => void;
   onToggleDetails: () => void;
+}
+
+function formatTime(iso: string) {
+  try {
+    return new Date(iso).toLocaleTimeString("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+function Avatar({
+  src,
+  name,
+  size = "md",
+}: {
+  src?: string | null;
+  name: string;
+  size?: "xs" | "sm" | "md" | "lg";
+}) {
+  const sizeClass = {
+    xs: "h-4 w-4 text-[9px]",
+    sm: "h-7 w-7 text-xs",
+    md: "h-9 w-9 text-sm",
+    lg: "h-20 w-20 text-2xl",
+  }[size];
+
+  const initial = (name || "?").charAt(0).toUpperCase();
+
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt={name}
+        className={`${sizeClass} shrink-0 rounded-full object-cover`}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`${sizeClass} flex shrink-0 items-center justify-center rounded-full bg-neutral-200 font-semibold text-neutral-600`}
+    >
+      {initial}
+    </div>
+  );
 }
 
 export default function ChatPane({
@@ -78,557 +116,421 @@ export default function ChatPane({
   onOpenNewChat,
   onToggleDetails,
 }: ChatPaneProps) {
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const pickerRef = useRef<HTMLDivElement>(null);
-  const pickerButtonRef = useRef<HTMLButtonElement>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [stagedImages, setStagedImages] = useState<StagedImage[]>([]);
-  const [isEmojiOpen, setIsEmojiOpen] = useState(false);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [isRecording, setIsRecording] = useState(false);
-  const [recordingSec, setRecordingSec] = useState(0);
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [selectedMember?.id, activeMessages.length]);
+  const previewUrls = useMemo(
+    () => pendingFiles.map((file) => URL.createObjectURL(file)),
+    [pendingFiles],
+  );
 
   useEffect(() => {
     return () => {
-      stagedImages.forEach((img) => URL.revokeObjectURL(img.previewUrl));
-      if (timerRef.current) clearInterval(timerRef.current);
+      previewUrls.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, []);
+  }, [previewUrls]);
 
   useEffect(() => {
-    if (!isEmojiOpen) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (
-        pickerRef.current &&
-        !pickerRef.current.contains(target) &&
-        pickerButtonRef.current &&
-        !pickerButtonRef.current.contains(target)
-      ) {
-        setIsEmojiOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [isEmojiOpen]);
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [activeMessages.length, selectedMember?.id]);
 
-  const theme = getChatTheme(peerSettings.theme);
-  const displayName = selectedMember
-    ? peerSettings.nickname?.trim() ||
-      selectedMember.full_name ||
-      selectedMember.username
-    : "";
+  // Index pesan terakhir yang dikirim oleh saya (untuk status "Terkirim" / "Dilihat")
+  const lastMyMessageIndex = useMemo(() => {
+    if (!myId) return -1;
+    for (let i = activeMessages.length - 1; i >= 0; i--) {
+      if (activeMessages[i].sender_id === myId) return i;
+    }
+    return -1;
+  }, [activeMessages, myId]);
+
+  const themeKey: ChatThemeKey = peerSettings?.theme || "default";
+  const myBubbleColor = THEME_BUBBLE_MAP[themeKey] || THEME_BUBBLE_MAP.default;
+
+  const displayName =
+    peerSettings?.nickname ||
+    selectedMember?.full_name ||
+    selectedMember?.username ||
+    "";
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
+    if (files.length > 0) {
+      setPendingFiles((prev) => [...prev, ...files]);
+    }
     e.target.value = "";
-    if (files.length === 0) return;
-
-    const valid: StagedImage[] = [];
-    for (const file of files) {
-      if (!file.type.startsWith("image/")) {
-        alert("Harap pilih file gambar (JPG, PNG, WEBP, atau GIF).");
-        continue;
-      }
-      if (file.size > 5 * 1024 * 1024) {
-        alert("Ukuran gambar maksimal 5 MB per file.");
-        continue;
-      }
-      valid.push({
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        file,
-        previewUrl: URL.createObjectURL(file),
-      });
-    }
-    if (valid.length > 0) {
-      setStagedImages((prev) => [...prev, ...valid]);
-      setIsEmojiOpen(false);
-    }
   };
 
-  const handleRemoveStaged = (id: string) => {
-    setStagedImages((prev) => {
-      const target = prev.find((item) => item.id === id);
-      if (target) URL.revokeObjectURL(target.previewUrl);
-      return prev.filter((item) => item.id !== id);
-    });
+  const handleRemovePendingFile = (index: number) => {
+    setPendingFiles((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  const handleSubmitForm = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (uploadingMedia || sending) return;
-
-    setIsEmojiOpen(false);
-
-    if (stagedImages.length > 0) {
-      const files = stagedImages.map((img) => img.file);
-      const caption = draft.trim();
-      await onSendImages(files, caption);
-      stagedImages.forEach((img) => URL.revokeObjectURL(img.previewUrl));
-      setStagedImages([]);
+    if (pendingFiles.length > 0) {
+      const filesToSend = [...pendingFiles];
+      setPendingFiles([]);
+      await onSendImages(filesToSend, draft.trim());
       return;
     }
-
     onSend(e);
   };
 
-  const formatDuration = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${m}:${String(s).padStart(2, "0")}`;
-  };
-
   const startRecording = async () => {
-    if (isRecording || uploadingMedia) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
       audioChunksRef.current = [];
 
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
       };
 
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         stream.getTracks().forEach((track) => track.stop());
+        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        if (blob.size > 0) {
+          await onSendVoice(blob);
+        }
       };
 
       mediaRecorderRef.current = recorder;
       recorder.start();
       setIsRecording(true);
-      setIsEmojiOpen(false);
-      setRecordingSec(0);
-      timerRef.current = setInterval(() => {
-        setRecordingSec((prev) => prev + 1);
-      }, 1000);
-    } catch {
-      alert("Izin mikrofon ditolak atau perangkat tidak memiliki mikrofon.");
+    } catch (err) {
+      console.error("Tidak dapat mengakses mikrofon:", err);
+      alert("Izinkan akses mikrofon untuk merekam pesan suara.");
     }
   };
 
-  const cancelRecording = () => {
-    const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== "inactive") {
-      recorder.onstop = () => {
-        recorder.stream.getTracks().forEach((track) => track.stop());
-      };
-      recorder.stop();
-    }
-    if (timerRef.current) clearInterval(timerRef.current);
-    audioChunksRef.current = [];
-    setIsRecording(false);
-    setRecordingSec(0);
-  };
-
-  const stopAndSendRecording = async () => {
-    const recorder = mediaRecorderRef.current;
-    if (!recorder || recorder.state === "inactive") return;
-
-    if (timerRef.current) clearInterval(timerRef.current);
-
-    await new Promise<void>((resolve) => {
-      recorder.onstop = () => {
-        recorder.stream.getTracks().forEach((track) => track.stop());
-        resolve();
-      };
-      recorder.stop();
-    });
-
-    const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
-    audioChunksRef.current = [];
-    setIsRecording(false);
-    setRecordingSec(0);
-
-    if (blob.size > 0) {
-      await onSendVoice(blob);
+  const stopRecording = () => {
+    if (mediaRecorderRef.current && isRecording) {
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
     }
   };
 
-  const handleEmojiClick = (emojiData: EmojiClickData) => {
-    onDraftChange(draft + emojiData.emoji);
-  };
-
-  const canSend = stagedImages.length > 0 || draft.trim().length > 0;
+  // Empty state jika belum ada percakapan dipilih
+  if (!selectedMember) {
+    return (
+      <div className="hidden h-full flex-1 flex-col items-center justify-center bg-white px-6 text-center sm:flex">
+        <div className="mb-4 flex h-24 w-24 items-center justify-center rounded-full border-2 border-neutral-900">
+          <Send className="h-10 w-10 text-neutral-900" strokeWidth={1.5} />
+        </div>
+        <h2 className="text-xl font-semibold text-neutral-900">Pesan Anda</h2>
+        <p className="mt-1 max-w-xs text-sm text-neutral-500">
+          Kirim foto dan pesan pribadi ke anggota keluarga.
+        </p>
+        <button
+          type="button"
+          onClick={onOpenNewChat}
+          className="mt-5 rounded-lg bg-[#0095F6] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#1877F2]"
+        >
+          Kirim pesan
+        </button>
+      </div>
+    );
+  }
 
   return (
-    <section
-      className={`flex h-full flex-1 flex-col bg-white ${
-        selectedMember ? "flex" : "hidden sm:flex"
-      }`}
-    >
-      {!selectedMember ? (
-        <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <div className="mb-4 flex h-24 w-24 items-center justify-center rounded-full border-2 border-black">
-            <Send
-              className="h-11 w-11 -translate-x-0.5 translate-y-0.5"
-              strokeWidth={1.6}
-            />
-          </div>
-
-          <h2 className="text-xl font-semibold text-black">Pesan Anda</h2>
-          <p className="mt-1 text-sm text-neutral-500">
-            Kirim pesan ke anggota keluarga untuk memulai obrolan.
-          </p>
+    <div className="flex h-full flex-1 flex-col bg-white">
+      {/* Header Chat ala Instagram DM */}
+      <header className="flex shrink-0 items-center justify-between border-b border-neutral-200 px-3 py-2.5 sm:px-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <button
+            type="button"
+            onClick={onBack}
+            className="rounded-full p-1 text-neutral-900 hover:bg-neutral-100 sm:hidden"
+            aria-label="Kembali"
+          >
+            <ArrowLeft className="h-6 w-6" />
+          </button>
 
           <button
             type="button"
-            onClick={onOpenNewChat}
-            className="mt-5 rounded-lg bg-[#4A5DF9] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[#3B4EE0]"
+            onClick={onToggleDetails}
+            className="flex min-w-0 items-center gap-3 text-left"
           >
-            Kirim pesan
+            <Avatar
+              src={selectedMember.avatar_url}
+              name={displayName}
+              size="md"
+            />
+            <div className="min-w-0">
+              <p className="truncate text-[15px] font-semibold leading-tight text-neutral-900">
+                {displayName}
+              </p>
+              <p className="truncate text-xs text-neutral-500">
+                @{selectedMember.username}
+              </p>
+            </div>
           </button>
         </div>
-      ) : (
-        <>
-          {/* Header Chat */}
-          <header className="flex items-center justify-between border-b border-neutral-200 px-4 py-3.5 sm:px-6">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={onBack}
-                aria-label="Kembali"
-                className="rounded-lg p-1 text-black hover:bg-neutral-100 sm:hidden"
-              >
-                <ArrowLeft className="h-5 w-5" />
-              </button>
 
-              <Link
-                href={`/profile/${selectedMember.username}`}
-                className="flex items-center gap-3"
-              >
-                <MessageAvatar
-                  avatarUrl={selectedMember.avatar_url}
-                  alt={selectedMember.username}
-                  sizeClass="h-10 w-10"
-                  iconClass="mt-1.5 h-8 w-8"
-                />
+        <div className="flex items-center gap-1 sm:gap-2">
+          <button
+            type="button"
+            className="rounded-full p-2 text-neutral-900 transition hover:bg-neutral-100"
+            aria-label="Panggilan suara"
+          >
+            <Phone className="h-5 w-5" strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            className="rounded-full p-2 text-neutral-900 transition hover:bg-neutral-100"
+            aria-label="Panggilan video"
+          >
+            <Video className="h-5 w-5" strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            onClick={onToggleDetails}
+            className={`rounded-full p-2 transition hover:bg-neutral-100 ${
+              isDetailsOpen ? "bg-neutral-100 text-neutral-900" : "text-neutral-900"
+            }`}
+            aria-label="Info obrolan"
+          >
+            <Info className="h-5 w-5" strokeWidth={1.75} />
+          </button>
+        </div>
+      </header>
 
-                <div>
-                  <p className="text-sm font-semibold text-black">
-                    {displayName}
-                  </p>
-                  <p className="text-xs text-neutral-500">
-                    @{selectedMember.username}
-                  </p>
-                </div>
-              </Link>
-            </div>
+      {/* Area Daftar Pesan */}
+      <div className="no-scrollbar flex-1 overflow-y-auto px-4 py-5">
+        {/* Profil ringkas di atas obrolan */}
+        <div className="mb-8 flex flex-col items-center text-center">
+          <Avatar
+            src={selectedMember.avatar_url}
+            name={displayName}
+            size="lg"
+          />
+          <p className="mt-3 text-lg font-semibold text-neutral-900">
+            {displayName}
+          </p>
+          <p className="text-sm text-neutral-500">
+            @{selectedMember.username}
+          </p>
+        </div>
 
-            <div className="flex items-center gap-1.5 text-black">
-              <button
-                type="button"
-                aria-label="Telepon"
-                className="rounded-lg p-2 hover:bg-neutral-100"
-              >
-                <Phone className="h-5 w-5" strokeWidth={1.8} />
-              </button>
-              <button
-                type="button"
-                aria-label="Video call"
-                className="rounded-lg p-2 hover:bg-neutral-100"
-              >
-                <Video className="h-5 w-5" strokeWidth={1.8} />
-              </button>
-              <button
-                type="button"
-                onClick={onToggleDetails}
-                aria-label="Info percakapan"
-                aria-pressed={isDetailsOpen}
-                className="rounded-lg p-2 transition hover:bg-neutral-100"
-              >
-                {isDetailsOpen ? (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-black text-[11px] font-bold leading-none text-white">
-                    i
-                  </span>
-                ) : (
-                  <Info className="h-5 w-5" strokeWidth={1.8} />
-                )}
-              </button>
-            </div>
-          </header>
+        {/* Bubbles */}
+        <div className="flex flex-col">
+          {activeMessages.map((msg, idx) => {
+            const isMe = msg.sender_id === myId;
+            const prevMsg = activeMessages[idx - 1];
+            const nextMsg = activeMessages[idx + 1];
 
-          {/* Isi Pesan */}
-          <div className="no-scrollbar flex flex-1 flex-col gap-2.5 overflow-y-auto px-4 py-5 sm:px-6">
-            {activeMessages.length === 0 ? (
-              <div className="my-auto flex flex-col items-center text-center">
-                <MessageAvatar
-                  avatarUrl={selectedMember.avatar_url}
-                  alt={selectedMember.username}
-                  sizeClass="h-20 w-20"
-                  iconClass="mt-3 h-14 w-14"
-                />
-                <p className="mt-3 text-base font-bold text-black">
-                  {displayName}
-                </p>
-                <p className="text-xs text-neutral-500">
-                  @{selectedMember.username}
-                </p>
-                <p className="mt-2 text-xs text-neutral-400">
-                  Belum ada pesan. Sapa sekarang untuk memulai obrolan.
-                </p>
-              </div>
-            ) : (
-              activeMessages.map((msg) => {
-                const isMe = msg.sender_id === myId;
-                const imageUrl = extractImageUrl(msg.content);
-                const voiceUrl = extractVoiceUrl(msg.content);
+            const isSameAsPrev = prevMsg?.sender_id === msg.sender_id;
+            const isSameAsNext = nextMsg?.sender_id === msg.sender_id;
 
-                return (
-                  <div
-                    key={msg.id}
-                    className={`flex flex-col ${
-                      isMe ? "items-end" : "items-start"
-                    }`}
-                  >
-                    {imageUrl ? (
-                      <button
-                        type="button"
-                        onClick={() => setPreviewUrl(imageUrl)}
-                        className="overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-100 transition hover:opacity-95"
-                      >
-                        <img
-                          src={imageUrl}
-                          alt="Gambar pesan"
-                          className="max-h-72 max-w-[260px] object-cover sm:max-w-[300px]"
-                        />
-                      </button>
-                    ) : voiceUrl ? (
-                      <div
-                        className={`rounded-2xl px-3 py-2 ${
-                          isMe ? theme.bubbleClass : "bg-neutral-100"
-                        }`}
-                      >
-                        <audio
-                          controls
-                          src={voiceUrl}
-                          className="h-9 w-[220px] sm:w-[250px]"
-                        />
-                      </div>
-                    ) : (
-                      <div
-                        className={`max-w-[75%] rounded-2xl px-4 py-2.5 text-sm leading-snug ${
-                          isMe
-                            ? theme.bubbleClass
-                            : "bg-neutral-100 text-black"
-                        }`}
-                      >
-                        {msg.content}
-                      </div>
-                    )}
-                    <span className="mt-1 px-1 text-[10px] text-neutral-400">
-                      {formatClockTime(msg.created_at)}
-                    </span>
-                  </div>
-                );
-              })
-            )}
-            <div ref={messagesEndRef} />
-          </div>
+            const content = msg.content.trim();
+            const isVoice = content.startsWith(VOICE_PREFIX);
+            const isImage = content.startsWith(IMAGE_PREFIX);
 
-          {/* Input Pesan / Status Blokir */}
-          {peerSettings.blocked ? (
-            <div className="border-t border-neutral-200 px-4 py-4 text-center text-xs text-neutral-500 sm:px-6">
-              Kamu telah memblokir @{selectedMember.username}. Buka blokir di
-              menu Detail untuk mengirim pesan.
-            </div>
-          ) : (
-            <form
-              onSubmit={handleSubmitForm}
-              className="relative px-4 py-3.5 sm:px-6"
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={handleFileChange}
-                className="hidden"
-              />
+            const voiceUrl = isVoice ? content.slice(VOICE_PREFIX.length) : "";
+            const imageUrl = isImage ? content.slice(IMAGE_PREFIX.length) : "";
 
-              {/* Popover Emoji Picker */}
-              {isEmojiOpen && (
-                <div
-                  ref={pickerRef}
-                  className="absolute bottom-[calc(100%-6px)] left-4 z-30 overflow-hidden rounded-2xl shadow-xl sm:left-6"
-                >
-                  <EmojiPicker
-                    onEmojiClick={handleEmojiClick}
-                    emojiStyle={EmojiStyle.APPLE}
-                    theme={Theme.LIGHT}
-                    searchPlaceHolder="Cari emoji..."
-                    width={320}
-                    height={360}
-                    previewConfig={{ showPreview: false }}
-                    lazyLoadEmojis
-                  />
-                </div>
-              )}
+            // Sudut bubble dikelompokkan seperti Instagram DM
+            const roundedClass = isMe
+              ? `rounded-[22px] ${isSameAsPrev ? "rounded-tr-md" : ""} ${
+                  isSameAsNext ? "rounded-br-md" : ""
+                }`
+              : `rounded-[22px] ${isSameAsPrev ? "rounded-tl-md" : ""} ${
+                  isSameAsNext ? "rounded-bl-md" : ""
+                }`;
 
-              {/* Container Utama Input */}
+            const showReceipt = isMe && idx === lastMyMessageIndex;
+
+            return (
               <div
-                className={`border border-neutral-300 bg-white transition ${
-                  stagedImages.length > 0
-                    ? "rounded-3xl p-3"
-                    : "rounded-full px-4 py-2"
+                key={msg.id}
+                className={`flex flex-col ${isMe ? "items-end" : "items-start"} ${
+                  isSameAsPrev ? "mt-0.5" : "mt-3"
                 }`}
               >
-                {/* Preview Gambar Sebelum Dikirim */}
-                {stagedImages.length > 0 && (
-                  <div className="no-scrollbar mb-3 flex items-center gap-3 overflow-x-auto pb-1">
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      aria-label="Tambah gambar"
-                      className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-neutral-200/80 text-black transition hover:bg-neutral-300/80"
-                    >
-                      <ImagePlus className="h-6 w-6" strokeWidth={1.7} />
-                    </button>
-
-                    {stagedImages.map((img) => (
-                      <div key={img.id} className="relative shrink-0">
-                        <img
-                          src={img.previewUrl}
-                          alt="Pratinjau lampiran"
-                          className="h-16 w-16 rounded-xl border border-neutral-200 object-cover"
+                <div
+                  className={`flex max-w-[75%] items-end gap-2 sm:max-w-[65%] ${
+                    isMe ? "flex-row-reverse" : "flex-row"
+                  }`}
+                >
+                  {/* Avatar lawan bicara hanya muncul di pesan terakhir dalam satu grup */}
+                  {!isMe && (
+                    <div className="w-7 shrink-0">
+                      {!isSameAsNext && (
+                        <Avatar
+                          src={selectedMember.avatar_url}
+                          name={displayName}
+                          size="sm"
                         />
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveStaged(img.id)}
-                          aria-label="Hapus gambar"
-                          className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full border border-neutral-200 bg-white text-black shadow-sm transition hover:bg-neutral-100"
-                        >
-                          <X className="h-3.5 w-3.5" strokeWidth={2.2} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Baris Kontrol Input */}
-                {isRecording ? (
-                  <div className="flex items-center justify-between gap-3">
-                    <button
-                      type="button"
-                      onClick={cancelRecording}
-                      aria-label="Batal rekam"
-                      className="rounded-full p-1 text-neutral-500 transition hover:bg-neutral-100 hover:text-black"
-                    >
-                      <X className="h-5 w-5" />
-                    </button>
-
-                    <div className="flex flex-1 items-center gap-2 text-sm font-medium text-red-500">
-                      <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" />
-                      <span>Merekam {formatDuration(recordingSec)}</span>
+                      )}
                     </div>
+                  )}
 
-                    <button
-                      type="button"
-                      onClick={stopAndSendRecording}
-                      disabled={uploadingMedia}
-                      aria-label="Kirim pesan suara"
-                      className="flex h-8 items-center gap-1.5 rounded-full bg-[#4A5DF9] px-3.5 text-xs font-semibold text-white transition hover:bg-[#3B4EE0] disabled:opacity-50"
-                    >
-                      <Square className="h-3 w-3 fill-white" />
-                      <span>Kirim</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-3">
-                    <button
-                      ref={pickerButtonRef}
-                      type="button"
-                      onClick={() => setIsEmojiOpen((prev) => !prev)}
-                      aria-label="Pilih emoji"
-                      className="text-black transition hover:opacity-70"
-                    >
-                      <Smile className="h-5 w-5" strokeWidth={1.8} />
-                    </button>
-
-                    <input
-                      type="text"
-                      value={draft}
-                      onChange={(e) => onDraftChange(e.target.value)}
-                      placeholder="Tulis pesan..."
-                      className="flex-1 bg-transparent text-sm text-black placeholder:text-neutral-500 focus:outline-none"
+                  {/* Konten bubble */}
+                  {isImage ? (
+                    <img
+                      src={imageUrl}
+                      alt="Lampiran foto"
+                      className="max-h-72 w-auto rounded-2xl border border-neutral-200 object-cover"
                     />
+                  ) : isVoice ? (
+                    <div
+                      className={`${roundedClass} px-3 py-2 ${
+                        isMe
+                          ? myBubbleColor
+                          : "bg-neutral-100 text-neutral-900"
+                      }`}
+                    >
+                      <audio
+                        src={voiceUrl}
+                        controls
+                        className="h-8 w-52 max-w-full"
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      title={formatTime(msg.created_at)}
+                      className={`${roundedClass} break-words px-4 py-2 text-[14.5px] leading-snug ${
+                        isMe
+                          ? myBubbleColor
+                          : "bg-[#EFEFEF] text-neutral-900"
+                      }`}
+                    >
+                      {msg.content}
+                    </div>
+                  )}
+                </div>
 
-                    {canSend ? (
-                      <button
-                        type="submit"
-                        disabled={sending || uploadingMedia}
-                        aria-label="Kirim pesan"
-                        className="flex h-8 w-11 items-center justify-center rounded-full bg-[#4A5DF9] text-white transition hover:bg-[#3B4EE0] disabled:opacity-50"
-                      >
-                        {sending || uploadingMedia ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Send className="h-4 w-4" strokeWidth={2} />
-                        )}
-                      </button>
+                {/* Status Instagram DM: hanya di pesan terakhir saya */}
+                {showReceipt && (
+                  <div className="mt-1 flex items-center gap-1 pr-1 text-[11px] font-medium text-neutral-400">
+                    {msg.read_at ? (
+                      <>
+                        <span>Dilihat</span>
+                        <Avatar
+                          src={selectedMember.avatar_url}
+                          name={displayName}
+                          size="xs"
+                        />
+                      </>
                     ) : (
-                      <div className="flex items-center gap-2.5 text-black">
-                        <button
-                          type="button"
-                          disabled={uploadingMedia}
-                          onClick={startRecording}
-                          aria-label="Rekam pesan suara"
-                          className="transition hover:opacity-70 disabled:opacity-50"
-                        >
-                          <Mic className="h-5 w-5" strokeWidth={1.8} />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={uploadingMedia}
-                          onClick={() => fileInputRef.current?.click()}
-                          aria-label="Pilih gambar"
-                          className="transition hover:opacity-70 disabled:opacity-50"
-                        >
-                          {uploadingMedia ? (
-                            <Loader2 className="h-5 w-5 animate-spin" />
-                          ) : (
-                            <ImageIcon className="h-5 w-5" strokeWidth={1.8} />
-                          )}
-                        </button>
-                      </div>
+                      <span>Terkirim</span>
                     )}
                   </div>
                 )}
               </div>
-            </form>
-          )}
-        </>
-      )}
+            );
+          })}
+          <div ref={bottomRef} />
+        </div>
+      </div>
 
-      {/* Lightbox Preview Gambar */}
-      {previewUrl && (
-        <div
-          onClick={() => setPreviewUrl(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-        >
-          <button
-            type="button"
-            onClick={() => setPreviewUrl(null)}
-            aria-label="Tutup gambar"
-            className="absolute right-4 top-4 rounded-full bg-white/15 p-2 text-white transition hover:bg-white/25"
-          >
-            <X className="h-5 w-5" />
-          </button>
-          <img
-            src={previewUrl}
-            alt="Pratinjau gambar"
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] max-w-[92vw] rounded-xl object-contain"
-          />
+      {/* Preview gambar yang akan dikirim */}
+      {previewUrls.length > 0 && (
+        <div className="flex gap-2 overflow-x-auto border-t border-neutral-200 bg-neutral-50 px-4 py-2.5">
+          {previewUrls.map((url, idx) => (
+            <div key={url} className="relative h-16 w-16 shrink-0">
+              <img
+                src={url}
+                alt={`Preview ${idx + 1}`}
+                className="h-full w-full rounded-xl object-cover"
+              />
+              <button
+                type="button"
+                onClick={() => handleRemovePendingFile(idx)}
+                className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-neutral-900 text-white"
+                aria-label="Hapus gambar"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
         </div>
       )}
-    </section>
+
+      {/* Composer / Input Pesan ala Instagram DM */}
+      <form
+        onSubmit={handleSubmit}
+        className="shrink-0 bg-white px-3 py-2.5 sm:px-4"
+      >
+        <div className="flex items-center gap-2 rounded-full border border-neutral-300 bg-white px-3 py-1.5">
+          <button
+            type="button"
+            className="shrink-0 rounded-full p-1 text-neutral-800 hover:bg-neutral-100"
+            aria-label="Emoji"
+          >
+            <Smile className="h-6 w-6" strokeWidth={1.75} />
+          </button>
+
+          <input
+            type="text"
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
+            placeholder={
+              isRecording ? "Merekam pesan suara..." : "Tulis pesan..."
+            }
+            disabled={isRecording || uploadingMedia}
+            className="min-w-0 flex-1 bg-transparent text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none disabled:opacity-60"
+          />
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={handleFileChange}
+          />
+
+          {draft.trim() || pendingFiles.length > 0 ? (
+            <button
+              type="submit"
+              disabled={sending || uploadingMedia}
+              className="shrink-0 px-2 py-1 text-sm font-semibold text-[#0095F6] transition hover:text-[#1877F2] disabled:opacity-50"
+            >
+              {sending || uploadingMedia ? "..." : "Kirim"}
+            </button>
+          ) : (
+            <div className="flex shrink-0 items-center gap-1">
+              {isRecording ? (
+                <button
+                  type="button"
+                  onClick={stopRecording}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-red-500 text-white"
+                  aria-label="Hentikan rekaman"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={startRecording}
+                  disabled={uploadingMedia}
+                  className="rounded-full p-1 text-neutral-800 hover:bg-neutral-100 disabled:opacity-50"
+                  aria-label="Rekam pesan suara"
+                >
+                  <Mic className="h-5 w-5" strokeWidth={1.75} />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploadingMedia}
+                className="rounded-full p-1 text-neutral-800 hover:bg-neutral-100 disabled:opacity-50"
+                aria-label="Kirim gambar"
+              >
+                <ImageIcon className="h-5 w-5" strokeWidth={1.75} />
+              </button>
+            </div>
+          )}
+        </div>
+      </form>
+    </div>
   );
 }
